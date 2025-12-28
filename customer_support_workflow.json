@@ -1,0 +1,588 @@
+{
+  "name": "Multi-Agent Customer Support System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "customer-support",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-node",
+      "name": "Webhook - Customer Input",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "customer-support-webhook"
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:11434/api/generate",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"llama3.1:8b\",\n  \"prompt\": \"{{ $json.body.message }}\",\n  \"system\": \"You are an intent classifier for customer support.\\nClassify the user intent into ONE of these categories:\\n- ORDER_STATUS: Questions about order tracking, delivery\\n- REFUND: Refund requests or return questions\\n- PRODUCT_ISSUE: Product problems, defects, complaints\\n- GENERAL_FAQ: General questions, policies, information\\n- ESCALATION: Complex issues, angry customers, urgent matters\\n\\nRespond with ONLY the category name, nothing else.\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.3,\n    \"num_predict\": 50\n  }\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "intent-classifier",
+      "name": "Intent Classifier Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3333/tools/list",
+        "method": "GET",
+        "options": {}
+      },
+      "id": "mcp-check",
+      "name": "Check MCP Tools",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 150]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.response.toUpperCase() }}",
+              "operation": "contains",
+              "value2": "ORDER"
+            }
+          ]
+        }
+      },
+      "id": "switch-order",
+      "name": "Route: Order Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [850, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.response.toUpperCase() }}",
+              "operation": "contains",
+              "value2": "REFUND"
+            }
+          ]
+        }
+      },
+      "id": "switch-refund",
+      "name": "Route: Refund",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [850, 350]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.response.toUpperCase() }}",
+              "operation": "contains",
+              "value2": "ESCALATION"
+            }
+          ]
+        }
+      },
+      "id": "switch-escalation",
+      "name": "Route: Escalation",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [850, 500]
+    },
+    {
+      "parameters": {
+        "jsCode": "const message = $input.first().json.body.message;\nconst orderIdMatch = message.match(/#?(\\d{5})/);\nconst orderId = orderIdMatch ? orderIdMatch[1] : null;\n\nreturn {\n  json: {\n    order_id: orderId,\n    user_message: message,\n    has_order_id: orderId !== null\n  }\n};"
+      },
+      "id": "extract-order-id",
+      "name": "Extract Order ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3333/tools/get_order_status",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "order_id",
+              "value": "={{ $json.order_id }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "mcp-order-status",
+      "name": "MCP - Get Order Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:11434/api/generate",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.1:8b"
+            },
+            {
+              "name": "prompt",
+              "value": "User asked: {{ $('Webhook - Customer Input').item.json.body.message }}\n\nOrder data: {{ JSON.stringify($json) }}\n\nProvide a friendly response with the order information. Be concise and helpful."
+            },
+            {
+              "name": "system",
+              "value": "You are an order support specialist. Help customers track their orders and provide delivery information. Be professional and concise."
+            },
+            {
+              "name": "stream",
+              "value": false
+            },
+            {
+              "name": "options",
+              "value": {
+                "temperature": 0.7,
+                "num_predict": 200
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "order-agent-response",
+      "name": "Order Agent Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1450, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const message = $input.first().json.body.message;\nconst orderIdMatch = message.match(/#?(\\d{5})/);\nconst orderId = orderIdMatch ? orderIdMatch[1] : null;\n\nreturn {\n  json: {\n    order_id: orderId,\n    user_message: message,\n    reason: \"Customer request\"\n  }\n};"
+      },
+      "id": "extract-refund-info",
+      "name": "Extract Refund Info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 350]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3333/tools/process_refund",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "order_id",
+              "value": "={{ $json.order_id }}"
+            },
+            {
+              "name": "reason",
+              "value": "={{ $json.reason }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "mcp-process-refund",
+      "name": "MCP - Process Refund",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 350]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:11434/api/generate",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.1:8b"
+            },
+            {
+              "name": "prompt",
+              "value": "User asked: {{ $('Webhook - Customer Input').item.json.body.message }}\n\nRefund result: {{ JSON.stringify($json) }}\n\nProvide a professional response about the refund status."
+            },
+            {
+              "name": "system",
+              "value": "You are a refund specialist. Help customers with refund requests. Policy: 30-day return window, product must be unused. Be empathetic and professional."
+            },
+            {
+              "name": "stream",
+              "value": false
+            },
+            {
+              "name": "options",
+              "value": {
+                "temperature": 0.7,
+                "num_predict": 200
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "refund-agent-response",
+      "name": "Refund Agent Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1450, 350]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3333/tools/create_support_ticket",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "user_id",
+              "value": "={{ $('Webhook - Customer Input').item.json.body.user_id || 'anonymous' }}"
+            },
+            {
+              "name": "subject",
+              "value": "Escalated Support Request"
+            },
+            {
+              "name": "description",
+              "value": "={{ $('Webhook - Customer Input').item.json.body.message }}"
+            },
+            {
+              "name": "priority",
+              "value": "high"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "mcp-create-ticket",
+      "name": "MCP - Create Ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1050, 500]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:11434/api/generate",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.1:8b"
+            },
+            {
+              "name": "prompt",
+              "value": "User message: {{ $('Webhook - Customer Input').item.json.body.message }}\n\nTicket created: {{ JSON.stringify($json) }}\n\nInform the user that their issue has been escalated and provide the ticket number."
+            },
+            {
+              "name": "system",
+              "value": "You handle escalations. Be empathetic and professional. Reassure the customer that a human agent will contact them."
+            },
+            {
+              "name": "stream",
+              "value": false
+            },
+            {
+              "name": "options",
+              "value": {
+                "temperature": 0.7,
+                "num_predict": 200
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "escalation-agent-response",
+      "name": "Escalation Agent Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 500]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:11434/api/generate",
+        "method": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "llama3.1:8b"
+            },
+            {
+              "name": "prompt",
+              "value": "={{ $('Webhook - Customer Input').item.json.body.message }}"
+            },
+            {
+              "name": "system",
+              "value": "You are a knowledge agent for e-commerce support.\nAnswer general questions about:\n- Shipping policies (Free shipping over $50, 3-7 business days)\n- Return policies (30 days, unused items)\n- Payment methods (Credit cards, PayPal, Apple Pay)\n- Product information\n- Company policies\n\nBe helpful, accurate, and concise."
+            },
+            {
+              "name": "stream",
+              "value": false
+            },
+            {
+              "name": "options",
+              "value": {
+                "temperature": 0.7,
+                "num_predict": 200
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "knowledge-agent",
+      "name": "Knowledge Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1050, 650]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Récupérer toutes les réponses possibles\nconst items = $input.all();\n\nlet response = \"I'm sorry, I couldn't process your request.\";\nlet intent = \"UNKNOWN\";\nlet metadata = {};\n\n// Trouver la réponse de l'agent approprié\nfor (const item of items) {\n  if (item.json.response) {\n    response = item.json.response;\n    break;\n  }\n  if (item.json.message) {\n    response = item.json.message;\n    break;\n  }\n}\n\n// Récupérer l'intent\nconst classifierOutput = $('Intent Classifier Agent').first();\nif (classifierOutput && classifierOutput.json.response) {\n  intent = classifierOutput.json.response.trim().toUpperCase();\n}\n\nreturn {\n  json: {\n    reply: response,\n    intent: intent,\n    timestamp: new Date().toISOString(),\n    metadata: metadata\n  }\n};"
+      },
+      "id": "merge-responses",
+      "name": "Merge Agent Responses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "response-node",
+      "name": "Send Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1850, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Store conversation in vector memory (simulated)\nconst userMessage = $('Webhook - Customer Input').first().json.body.message;\nconst agentResponse = $json.reply;\nconst userId = $('Webhook - Customer Input').first().json.body.user_id || 'anonymous';\n\nconst conversationSummary = `${$json.intent}: ${userMessage.substring(0, 50)}`;\n\nconsole.log('Memory stored:', {\n  user_id: userId,\n  summary: conversationSummary,\n  timestamp: new Date().toISOString()\n});\n\nreturn $input.all();"
+      },
+      "id": "memory-storage",
+      "name": "Store in Memory",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1650, 550]
+    }
+  ],
+  "connections": {
+    "Webhook - Customer Input": {
+      "main": [
+        [
+          {
+            "node": "Intent Classifier Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Intent Classifier Agent": {
+      "main": [
+        [
+          {
+            "node": "Route: Order Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route: Refund",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route: Escalation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Knowledge Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Order Status": {
+      "main": [
+        [
+          {
+            "node": "Extract Order ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Refund": {
+      "main": [
+        [
+          {
+            "node": "Extract Refund Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route: Escalation": {
+      "main": [
+        [
+          {
+            "node": "MCP - Create Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Order ID": {
+      "main": [
+        [
+          {
+            "node": "MCP - Get Order Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP - Get Order Status": {
+      "main": [
+        [
+          {
+            "node": "Order Agent Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Agent Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Agent Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Refund Info": {
+      "main": [
+        [
+          {
+            "node": "MCP - Process Refund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP - Process Refund": {
+      "main": [
+        [
+          {
+            "node": "Refund Agent Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refund Agent Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Agent Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP - Create Ticket": {
+      "main": [
+        [
+          {
+            "node": "Escalation Agent Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalation Agent Response": {
+      "main": [
+        [
+          {
+            "node": "Merge Agent Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Knowledge Agent": {
+      "main": [
+        [
+          {
+            "node": "Merge Agent Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Agent Responses": {
+      "main": [
+        [
+          {
+            "node": "Send Response",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Store in Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
